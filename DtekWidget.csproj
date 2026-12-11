@@ -9,7 +9,7 @@
     <AssemblyName>DtekWidget</AssemblyName>
     <RootNamespace>DtekWidget</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>1.1.0</Version>
+    <Version>1.1.1</Version>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
@@ -18,6 +18,13 @@
     <DebugType>embedded</DebugType>
     <Product>DTEK outage schedule widget</Product>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="android\**" />
+    <None Remove="android\**" />
+    <EmbeddedResource Remove="android\**" />
+    <AndroidResource Remove="android\**" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />

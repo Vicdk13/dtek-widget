@@ -374,10 +374,11 @@ public sealed class Widget : Window
 
     private static string When(DateTime t, DateTime now)
     {
-        var span = t - now;
-        string rel = span.TotalMinutes < 1 ? "зараз"
-            : span.TotalHours < 1 ? $"через {(int)Math.Ceiling(span.TotalMinutes)} хв"
-            : $"через {(int)span.TotalHours} год {span.Minutes:00} хв";
+        int mins = (int)Math.Ceiling((t - now).TotalMinutes);
+        string rel = mins < 1 ? "зараз"
+            : mins < 60 ? $"через {mins} хв"
+            : mins % 60 == 0 ? $"через {mins / 60} год"
+            : $"через {mins / 60} год {mins % 60:00} хв";
         string clock = t.TimeOfDay == TimeSpan.Zero && t.Date == now.Date.AddDays(1) ? "24:00" : t.ToString("HH:mm");
         string day = t.Date == now.Date || clock == "24:00" ? "" : t.Date == now.Date.AddDays(1) ? "завтра " : t.ToString("dd.MM ");
         return $"о {day}{clock} · {rel}";
