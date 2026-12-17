@@ -120,7 +120,7 @@ public sealed class Widget : Window
         Left = left;
         Top = top;
 
-        _fetcher.Updated += s => { _notifier.OnNewData(_snap, s); _snap = s; _error = null; Render(); DataUpdated?.Invoke(); };
+        _fetcher.Updated += s => { _notifier.OnNewData(_snap, s); History.Record(s, Line.Build(s, _settings)); _snap = s; _error = null; Render(); DataUpdated?.Invoke(); };
         _fetcher.Failed += err =>
         {
             if (err == "no-address")
@@ -212,6 +212,8 @@ public sealed class Widget : Window
         var menu = new ContextMenu();
         var refresh = new MenuItem { Header = "Оновити зараз" };
         refresh.Click += (_, _) => { _error = null; _footer.Text = "Оновлюю…"; _fetcher.Refresh(); };
+        var history = new MenuItem { Header = "Історія відключень…" };
+        history.Click += (_, _) => { var hw = new HistoryWindow(_settings); hw.Show(); hw.Activate(); };
         var address = new MenuItem { Header = "Адреса й ліфт…" };
         address.Click += (_, _) => OpenSettings();
         var site = new MenuItem { Header = "Відкрити сайт ДТЕК" };
@@ -228,6 +230,7 @@ public sealed class Widget : Window
         _showItem.Click += (_, _) => SetShown(_showItem.IsChecked);
         var close = new MenuItem { Header = "Вийти (вимкнути віджет)" };
         close.Click += (_, _) => Application.Current.Shutdown();
+        menu.Items.Add(history);
         menu.Items.Add(address);
         menu.Items.Add(refresh);
         menu.Items.Add(site);

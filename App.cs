@@ -18,7 +18,7 @@ public static class Program
             return;
         }
         string? snapshot =args.Length == 2 && args[0] == "--snapshot" ? args[1] : null;
-        bool debug = snapshot != null || args.Contains("--settings-snapshot");
+        bool debug = snapshot != null || args.Contains("--settings-snapshot") || args.Contains("--history-snapshot");
         if (!debug && Installer.InstallIfNeeded(args)) return; // the installed copy takes over
         Updater.CleanupOld();
 
@@ -36,6 +36,22 @@ public static class Program
         app.Startup += (_, _) =>
         {
             var w = new Widget(settings);
+            if (args.Length == 2 && args[0] == "--history-snapshot")
+            {
+                bool opened = false;
+                w.DataUpdated += async () =>
+                {
+                    if (opened) return;
+                    opened = true;
+                    var hw = new HistoryWindow(settings);
+                    hw.Show();
+                    await Task.Delay(8000);
+                    Widget.SaveSnapshot(hw, args[1]);
+                    app.Shutdown();
+                };
+                w.Show();
+                return;
+            }
             if (args.Length == 2 && args[0] == "--settings-snapshot")
             {
                 bool opened = false;
@@ -79,6 +95,7 @@ public static class Program
                 w.Dispatcher.BeginInvoke(() => { w.SetShown(true); w.Activate(); });
 
             AddVersionMenu(app, w);
+            new AlertWatcher().Start();
             StartUpdateChecks(app);
             if (args.Contains("--after-update"))
                 Notify("Віджет ДТЕК оновлено", $"Версія {Updater.Current.ToString(3)}");

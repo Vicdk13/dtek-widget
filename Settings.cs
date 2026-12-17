@@ -18,6 +18,9 @@ public sealed class Settings
     /// <summary>More queues to follow, each with the user's label (e.g. from the Kyiv Digital app).</summary>
     public List<ExtraLine> ExtraLines { get; set; } = new();
     public int RefreshMinutes { get; set; } = 10;
+    /// <summary>Where to take the weather for the history (Kyiv by default).</summary>
+    public double Latitude { get; set; } = 50.45;
+    public double Longitude { get; set; } = 30.52;
     public double Left { get; set; } = double.NaN;
     public double Top { get; set; } = double.NaN;
     public bool Topmost { get; set; } = true;
