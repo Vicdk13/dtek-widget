@@ -37,6 +37,7 @@ public static class Refresher
             var json = await web.FetchAsync(prefs);
             var snap = Snapshot.Parse(json);
             if (snap == null) return null;
+            prefs.Attach(snap);
             var prev = Store.LoadLast();
             Store.SaveLast(json);
             if (snap.Group.StartsWith("GPV") && snap.Group != prefs.Group) prefs.Group = snap.Group;
@@ -92,13 +93,16 @@ public static class Refresher
             ? (back.Value.TimeOfDay == TimeSpan.Zero ? " до 24:00" : $" до {back:HH:mm}") : "";
         Collect(snap, "off", (o, b) => $"Через {WarnMinutes} хв вимкнуть світло",
             (o, b) => $"Відключення о {o:HH:mm}{Until(o, b)} · {snap.GroupName}");
-        if (snap.Entrance != null)
-            Collect(snap.Entrance, "lift", (o, b) => $"Через {WarnMinutes} хв вимкнеться ліфт",
-                (o, b) => $"Під'їзд і ліфт без світла з {o:HH:mm}{Until(o, b)}");
+        foreach (var ln in snap.Lines)
+        {
+            string what = ln.Label == "під'їзд/ліфт" ? "ліфт" : ln.Title;
+            Collect(ln.Data, "line" + ln.Group, (o, b) => $"Через {WarnMinutes} хв вимкнеться {what}",
+                (o, b) => $"{ln.Short}: без світла з {o:HH:mm}{Until(o, b)}");
+        }
 
         var am = (AlarmManager)ctx.GetSystemService(Context.AlarmService)!;
         int code = 100;
-        foreach (var w in list.OrderBy(x => x.At).Take(8))
+        foreach (var w in list.OrderBy(x => x.At).Take(16))
         {
             var i = new Intent(ctx, typeof(AlarmReceiver));
             i.PutExtra("key", w.Key); i.PutExtra("title", w.Title); i.PutExtra("body", w.Body);
@@ -107,7 +111,7 @@ public static class Refresher
             if (w.At.AddMinutes(WarnMinutes) <= now) continue;
             am.SetAndAllowWhileIdle(AlarmType.RtcWakeup, ms, pi);
         }
-        for (; code < 108; code++)
+        for (; code < 116; code++)
         {
             var pi = PendingIntent.GetBroadcast(ctx, code, new Intent(ctx, typeof(AlarmReceiver)),
                 PendingIntentFlags.NoCreate | PendingIntentFlags.Immutable);

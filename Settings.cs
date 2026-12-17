@@ -15,6 +15,8 @@ public sealed class Settings
     /// <summary>Queues still possible for the lift after "works / doesn't work" answers (null = not narrowed).</summary>
     public List<string>? LiftCandidates { get; set; }
     public int LiftObservations { get; set; }
+    /// <summary>More queues to follow, each with the user's label (e.g. from the Kyiv Digital app).</summary>
+    public List<ExtraLine> ExtraLines { get; set; } = new();
     public int RefreshMinutes { get; set; } = 10;
     public double Left { get; set; } = double.NaN;
     public double Top { get; set; } = double.NaN;

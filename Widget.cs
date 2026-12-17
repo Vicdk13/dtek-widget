@@ -37,6 +37,7 @@ public sealed class Widget : Window
     private readonly Notifier _notifier = new();
     public TaskbarBadge? Badge { get; set; }
     private Snapshot? _snap;
+    private List<Line> _lines = new();
     private string? _error;
 
     private readonly Ellipse _dot = new() { Width = 9, Height = 9, Fill = Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 8, 0) };
@@ -313,28 +314,28 @@ public sealed class Widget : Window
             $"{_status.Text}. {_next.Text}\nСьогодні: {Schedule.OffWindows(_snap, now.Date)}\nЗавтра: {tomorrow}");
         _notifier.Tick(_snap, now, state, change, siteOff);
 
-        // Entrance lights and lift run on another queue.
-        string liftTip = "";
-        if (_snap.Entrance is { } ent && ent.Days.Count > 0)
+        // Other cables of the house, the entrance / lift and the user's own queues.
+        _lines = Line.Build(_snap, _settings);
+        var lineTexts = new List<string>();
+        foreach (var ln in _lines)
         {
-            var ls = Schedule.StateAt(ent, now);
-            var lc = Schedule.NextChange(ent, now, ls);
+            var ls = Schedule.StateAt(ln.Data, now);
+            var lc = Schedule.NextChange(ln.Data, now, ls);
             string when = lc.HasValue ? At(lc.Value, now) : "";
-            _lift.Text = ls switch
+            string name = ln.Short;
+            lineTexts.Add(ls switch
             {
-                State.On => "Під'їзд/ліфт: світло є" + (lc.HasValue ? $" · вимк. {when}" : ""),
-                State.Off => "Під'їзд/ліфт: немає" + (lc.HasValue ? $" · увімк. {when}" : ""),
-                State.Maybe => "Під'їзд/ліфт: можливе вимкнення",
-                _ => "Під'їзд/ліфт: графіка немає"
-            };
-            _lift.Visibility = Visibility.Visible;
-            liftTip = $"\n{_lift.Text}\nЛіфт сьогодні: {Schedule.OffWindows(ent, now.Date)}";
-            _notifier.TickLift(ent, now, ls, lc);
+                State.On => $"{name}: є" + (lc.HasValue ? $" · вимк. {when}" : ""),
+                State.Off => $"{name}: немає" + (lc.HasValue ? $" · увімк. {when}" : ""),
+                State.Maybe => $"{name}: можливе вимкнення",
+                _ => $"{name}: графіка немає"
+            });
+            _notifier.TickLine(ln, now, ls, lc);
         }
-        else _lift.Visibility = Visibility.Collapsed;
-        if (liftTip != "") Badge?.Update(_dot.Fill, b1, b2,
-            $"{_status.Text}. {_next.Text}\nСьогодні: {Schedule.OffWindows(_snap, now.Date)}\nЗавтра: {tomorrow}{liftTip}");
-
+        _lift.Text = string.Join("\n", lineTexts);
+        _lift.Visibility = lineTexts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (lineTexts.Count > 0) Badge?.Update(_dot.Fill, b1, b2,
+            $"{_status.Text}. {_next.Text}\nСьогодні: {Schedule.OffWindows(_snap, now.Date)}\nЗавтра: {tomorrow}\n" + string.Join("\n", lineTexts));
         _days.Children.Clear();
         var today = now.Date;
         AddDay(today, "Сьогодні", now);
@@ -342,7 +343,9 @@ public sealed class Widget : Window
 
         string upd = $"оновлено {_snap.FetchedAt:HH:mm}";
         if (!string.IsNullOrEmpty(_snap.SiteUpdate)) upd += $"  ·  графік від {ShortSiteTime(_snap.SiteUpdate)}";
-        if (_snap.Entrance != null) upd = $"верхня смуга — квартира, нижня — під'їзд і ліфт ({_snap.Entrance.GroupName.Replace("Черга", "черга")})\n" + upd;
+        if (_lines.Count > 0)
+            upd = "смуги: квартира (" + _snap.GroupName.Replace("Черга", "черга") + "), " +
+                  string.Join(", ", _lines.Select(l => l.Title)) + "\n" + upd;
         if (_error != null) upd += $"\nне вдалося оновити: {_error}";
         else if ((now - _snap.FetchedAt).TotalMinutes > Math.Max(30, _settings.RefreshMinutes * 3)) upd += "\nдані можуть бути застарілі";
         _footer.Text = upd;
@@ -404,8 +407,8 @@ public sealed class Widget : Window
             return;
         }
 
-        var liftDay = _snap.Entrance?.Days.FirstOrDefault(d => d.Day == date);
-        double liftY = CellH + 2, labelsY = liftDay != null ? liftY + LiftH + 1 : CellH + 1;
+        var lineDays = _lines.Select(l => (l, d: l.Data.Days.FirstOrDefault(x => x.Day == date))).Where(x => x.d != null).ToList();
+        double labelsY = CellH + 1 + lineDays.Count * (LiftH + 2);
         var canvas = new Canvas { Width = StripW, Height = labelsY + 13 };
         for (int h = 0; h < 24; h++)
         {
@@ -421,16 +424,16 @@ public sealed class Widget : Window
                 };
                 Canvas.SetLeft(r, x + half * Cell / 2);
                 canvas.Children.Add(r);
-                if (liftDay != null)
+                for (int li = 0; li < lineDays.Count; li++)
                 {
-                    var ls = SlotState(liftDay.Hours[h], half == 1);
+                    var ls = SlotState(lineDays[li].d!.Hours[h], half == 1);
                     var lr = new Rectangle
                     {
                         Width = Cell / 2, Height = LiftH,
                         Fill = ls switch { State.On => OnCell, State.Off => OffCell, State.Maybe => MaybeCell, _ => NoData }
                     };
                     Canvas.SetLeft(lr, x + half * Cell / 2);
-                    Canvas.SetTop(lr, liftY);
+                    Canvas.SetTop(lr, CellH + 2 + li * (LiftH + 2));
                     canvas.Children.Add(lr);
                 }
             }
@@ -442,7 +445,7 @@ public sealed class Widget : Window
                 canvas.Children.Add(t);
             }
             var tip = $"{h:00}:00–{(h + 1) % 24:00}:00  квартира: {Describe(day.Hours[h])}";
-            if (liftDay != null) tip += $"\nпід'їзд і ліфт: {Describe(liftDay.Hours[h])}";
+            foreach (var (l, d) in lineDays) tip += $"\n{l.Title}: {Describe(d!.Hours[h])}";
             var hit = new Rectangle { Width = Cell, Height = labelsY, Fill = Brushes.Transparent, ToolTip = tip };
             Canvas.SetLeft(hit, x);
             canvas.Children.Add(hit);

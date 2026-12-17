@@ -31,8 +31,9 @@ public static class Strip
     public static Bitmap Render(Snapshot snap, DateTime day, int width, float density, bool marker)
     {
         float cellH = 16 * density, liftH = 6 * density, gap = 2 * density, label = 12 * density;
-        var liftDay = snap.Entrance?.Days.FirstOrDefault(d => d.Day == day.Date);
-        float h = cellH + (liftDay != null ? gap + liftH : 0) + gap + label;
+        var lineDays = snap.Lines.Select(l => l.Data.Days.FirstOrDefault(d => d.Day == day.Date)).Where(d => d != null).ToList();
+        float rows = lineDays.Count * (gap + liftH);
+        float h = cellH + rows + gap + label;
         var bmp = Bitmap.CreateBitmap(width, (int)Math.Ceiling(h), Bitmap.Config.Argb8888!)!;
         var c = new Canvas(bmp);
         var p = new Paint { AntiAlias = true };
@@ -46,10 +47,11 @@ public static class Strip
                 float x0 = hr * hourW + half * hourW / 2, x1 = x0 + hourW / 2 - (half == 1 ? cellGap : 0);
                 p.Color = d == null ? Colors.NoData : Cell(Schedule.SlotState(d.Hours[hr], half == 1));
                 c.DrawRect(x0, 0, x1, cellH, p);
-                if (liftDay != null)
+                for (int li = 0; li < lineDays.Count; li++)
                 {
-                    p.Color = Cell(Schedule.SlotState(liftDay.Hours[hr], half == 1));
-                    c.DrawRect(x0, cellH + gap, x1, cellH + gap + liftH, p);
+                    p.Color = Cell(Schedule.SlotState(lineDays[li]!.Hours[hr], half == 1));
+                    float y0 = cellH + gap + li * (gap + liftH);
+                    c.DrawRect(x0, y0, x1, y0 + liftH, p);
                 }
             }
         }
@@ -64,7 +66,7 @@ public static class Strip
         {
             float x = (float)(DateTime.Now.TimeOfDay.TotalHours * hourW);
             p.Color = Colors.Text;
-            c.DrawRect(x - density, 0, x + density, cellH + (liftDay != null ? gap + liftH : 0), p);
+            c.DrawRect(x - density, 0, x + density, cellH + rows, p);
         }
         return bmp;
     }
@@ -107,7 +109,7 @@ public sealed class StatusWidget : AppWidgetProvider
             v.SetTextViewText(Resource.Id.w_title, st.Title);
             v.SetTextColor(Resource.Id.w_dot, Colors.For(st.State));
             v.SetTextViewText(Resource.Id.w_next, st.Next.Split('\n')[0]);
-            v.SetTextViewText(Resource.Id.w_lift, st.Lift);
+            v.SetTextViewText(Resource.Id.w_lift, st.Lift.Split('\n')[0]);
             float density = ctx.Resources!.DisplayMetrics!.Density;
             v.SetImageViewBitmap(Resource.Id.w_strip, Strip.Render(snap, now.Date, (int)(280 * density), density, true));
             v.SetTextViewText(Resource.Id.w_updated, $"оновлено {snap.FetchedAt:HH:mm}");

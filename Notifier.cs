@@ -42,19 +42,19 @@ public sealed class Notifier
         }
     }
 
-    /// <summary>Warning before the entrance / lift queue goes off.</summary>
-    public void TickLift(Snapshot entrance, DateTime now, PowerState state, DateTime? change)
+    /// <summary>Warning before an extra line (another cable, the lift…) goes off.</summary>
+    public void TickLine(Line line, DateTime now, PowerState state, DateTime? change)
     {
         if (state != PowerState.On || change is not { } off) return;
         double mins = (off - now).TotalMinutes;
         if (mins <= 0 || mins > WarnMinutes) return;
-        var back = Schedule.NextChange(entrance, off, PowerState.Off);
+        var back = Schedule.NextChange(line.Data, off, PowerState.Off);
         string until = back.HasValue ? $" до {Clock(back.Value, off)}" : "";
-        Send($"lift@{off:yyyyMMddHHmm}",
-            $"Через {(int)Math.Ceiling(mins)} хв вимкнеться ліфт",
-            $"Під'їзд і ліфт без світла з {off:HH:mm}{until}");
+        string what = line.Label == "під'їзд/ліфт" ? "ліфт" : line.Title;
+        Send($"line@{line.Group}@{off:yyyyMMddHHmm}",
+            $"Через {(int)Math.Ceiling(mins)} хв вимкнеться {what}",
+            $"{char.ToUpper(line.Title[0])}{line.Title[1..]}: без світла з {off:HH:mm}{until}");
     }
-
     /// <summary>Compares a fresh answer with the previous one.</summary>
     public void OnNewData(Snapshot? prev, Snapshot next)
     {

@@ -23,6 +23,15 @@ public sealed class Prefs
     }
     public int LiftObservations { get => _p.GetInt("liftObs", 0); set => _p.Edit()!.PutInt("liftObs", value)!.Apply(); }
     public bool HasAddress => Street != "" && House != "";
+    public List<ExtraLine> ExtraLines
+    {
+        get => (_p.GetString("extraLines", "") ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(s => s.Split('\t')).Where(a => a.Length == 2).Select(a => new ExtraLine { Group = a[0], Label = a[1] }).ToList();
+        set => Put("extraLines", string.Join("\n", value.Select(e => e.Group + "\t" + e.Label.Replace("\t", " ").Replace("\n", " "))));
+    }
+
+    /// <summary>Adds the extra lines this user follows to a snapshot.</summary>
+    public Snapshot Attach(Snapshot s) { Line.Attach(s, Entrance, ExtraLines); return s; }
 
     private void Put(string k, string v) => _p.Edit()!.PutString(k, v)!.Apply();
 }
@@ -40,7 +49,7 @@ public static class Store
         {
             if (!File.Exists(LastPath)) return null;
             var s = Snapshot.Parse(File.ReadAllText(LastPath));
-            if (s != null) s.FetchedAt = File.GetLastWriteTime(LastPath);
+            if (s != null) { s.FetchedAt = File.GetLastWriteTime(LastPath); new Prefs(Application.Context).Attach(s); }
             return s;
         }
         catch { return null; }

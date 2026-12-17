@@ -26,6 +26,9 @@ public sealed class AddressDialog
     private string _streetName;
     private string? _ownGroup;
     private AlertDialog? _dlg;
+    private TextView _extrasView = null!;
+    private List<ExtraLine> _extras = new();
+    private Dictionary<string, List<string>> _houseGroups = new();
     private Snapshot? _local;
     private Snapshot? Snap() => _snap() is { All.Count: > 0 } s ? s : _local;
 
@@ -56,7 +59,7 @@ public sealed class AddressDialog
         root.AddView(Text("Вулиця (почни вводити українською)", 13, Colors.Muted));
         _street = new AutoCompleteTextView(_a) { Threshold = 2, Text = _p.Street };
         _street.SetTextColor(Colors.Text);
-        _street.ItemClick += (_, e) => { _streetName = (string)_street.Adapter!.GetItem(e.Position)!.ToString(); _ = LoadHouses(_streetName, null); };
+        _street.ItemClick += (_, e) => { HideKeyboard(); _streetName = (string)_street.Adapter!.GetItem(e.Position)!.ToString(); _ = LoadHouses(_streetName, null); };
         root.AddView(_street);
 
         root.AddView(Text("Будинок", 13, Colors.Muted));
@@ -88,6 +91,23 @@ public sealed class AddressDialog
         root.AddView(row);
         _liftInfo = Text("", 13, Colors.Muted);
         root.AddView(_liftInfo);
+
+        root.AddView(Text("Інші лінії будинку", 16));
+        root.AddView(Text("Будинок може живитися кількома кабелями з різними чергами (у «Київ Цифровому» це «складна схема " +
+                          "підключення, лінія 1, 2, 3»). Сайт ДТЕК іноді показує лише одну. Додай інші черги.", 12, Colors.Muted));
+        _extrasView = Text("", 14);
+        root.AddView(_extrasView);
+        var row2 = new LinearLayout(_a) { Orientation = Orientation.Horizontal };
+        var add = new Button(_a) { Text = "+ Черга" };
+        var near = new Button(_a) { Text = "Сусідні корпуси" };
+        var clear = new Button(_a) { Text = "Очистити" };
+        foreach (var b in new[] { add, near, clear }) { b.SetAllCaps(false); row2.AddView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1)); }
+        add.Click += (_, _) => PickExtra();
+        near.Click += (_, _) => AddNeighbours();
+        clear.Click += (_, _) => { _extras.Clear(); ShowExtras(); };
+        root.AddView(row2);
+        _extras = _p.ExtraLines;
+        ShowExtras();
         _status = Text("", 13, Colors.Maybe);
         root.AddView(_status);
 
@@ -98,8 +118,63 @@ public sealed class AddressDialog
             .SetNegativeButton("Скасувати", (s, e) => { })!
             .Create()!;
         _dlg.ShowEvent += (_, _) => _dlg.GetButton((int)DialogButtonType.Positive)!.Click += (_, _) => Save();
+        _dlg.Window?.SetSoftInputMode(SoftInput.AdjustResize);
         _dlg.Show();
         _ = Load();
+    }
+
+    private void ShowExtras() =>
+        _extrasView.Text = _extras.Count == 0 ? "—" : string.Join("\n", _extras.Select(e => $"• {e.Label} — {GroupName(e.Group)}"));
+
+    /// <summary>Choose a queue from the list, then give it a label.</summary>
+    private void PickExtra()
+    {
+        var snap = Snap();
+        var all = snap?.Names.Keys.OrderBy(x => double.TryParse(x.Replace("GPV", ""), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : 999).ToList() ?? new List<string>();
+        if (all.Count == 0) { _status.Text = "Ще немає списку черг, спробуй за хвилину"; return; }
+        new AlertDialog.Builder(_a, Android.Resource.Style.ThemeMaterialDialog)
+            .SetTitle("Черга")!
+            .SetItems(all.Select(GroupName).ToArray(), (s, e) =>
+            {
+                var g = all[e.Which];
+                var input = new EditText(_a) { Text = $"лінія {_extras.Count + 1}" };
+                new AlertDialog.Builder(_a, Android.Resource.Style.ThemeMaterialDialog)
+                    .SetTitle("Підпис (наприклад «лінія 1»)")!
+                    .SetView(input)!
+                    .SetPositiveButton("OK", (s2, e2) =>
+                    {
+                        _extras.RemoveAll(x => x.Group == g);
+                        _extras.Add(new ExtraLine { Group = g, Label = input.Text ?? "" });
+                        ShowExtras();
+                    })!
+                    .Show();
+            })!
+            .Show();
+    }
+
+    private void AddNeighbours()
+    {
+        int i0 = _house.SelectedItemPosition;
+        if (i0 < 0 || i0 >= _houses.Count) { _status.Text = "Спершу обери будинок"; return; }
+        int own = Num(_houses[i0].House);
+        var have = new HashSet<string>(_extras.Select(e => e.Group));
+        if (_ownGroup != null) have.Add(_ownGroup);
+        int li = _liftGroup.SelectedItemPosition;
+        if (_liftOn.Checked && li >= 0 && li < _liftTags.Count) have.Add(_liftTags[li]);
+        var found = _houses.Where(h => Num(h.House) == own)
+            .SelectMany(h => _houseGroups.TryGetValue(h.House, out var gs) ? gs : new List<string>())
+            .Distinct().Where(g => !have.Contains(g)).ToList();
+        foreach (var g in found) _extras.Add(new ExtraLine { Group = g, Label = "лінія комплексу" });
+        ShowExtras();
+        _status.Text = found.Count == 0 ? "Нових черг у сусідніх корпусах немає" : "Додано: " + string.Join(", ", found.Select(GroupName));
+    }
+
+    private void HideKeyboard()
+    {
+        var imm = (Android.Views.InputMethods.InputMethodManager?)_a.GetSystemService(Context.InputMethodService);
+        imm?.HideSoftInputFromWindow(_street.WindowToken, 0);
+        _street.ClearFocus();
     }
 
     private async Task Load()
@@ -130,8 +205,10 @@ public sealed class AddressDialog
         {
             var r = await _web.QueryAsync(
                 $"ajax('getHomeNum', [['street', {JsonSerializer.Serialize(street)}], ['updateFact', DisconSchedule.fact.update || '']])" +
-                ".then(j => Object.entries(j.data || {}).map(([k, v]) => [k, ((v.sub_type_reason || []).find(x => /^GPV/.test(x))) || '']))");
-            _houses = r.EnumerateArray().Select(a => (a[0].GetString() ?? "", a[1].GetString() ?? ""))
+                ".then(j => Object.entries(j.data || {}).map(([k, v]) => [k, (v.sub_type_reason || []).filter(x => /^GPV/.test(x)).join(',')]))");
+            var raw = r.EnumerateArray().Select(a => (a[0].GetString() ?? "", (a[1].GetString() ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).ToList())).ToList();
+            _houseGroups = raw.GroupBy(x => x.Item1).ToDictionary(g => g.Key, g => g.First().Item2);
+            _houses = raw.Select(a => (a.Item1, a.Item2.FirstOrDefault() ?? ""))
                 .OrderBy(h => Num(h.Item1)).ThenBy(h => h.Item1).ToList();
             _house.Adapter = new ArrayAdapter<string>(_a, Android.Resource.Layout.SimpleSpinnerDropDownItem, _houses.Select(h => h.House).ToList());
             _status.Text = _houses.Count == 0 ? "Для цієї вулиці будинків не знайдено" : "";
@@ -236,6 +313,7 @@ public sealed class AddressDialog
         if (h.Group != "") _p.Group = h.Group;
         int li = _liftGroup.SelectedItemPosition;
         _p.Entrance = _liftOn.Checked && li >= 0 && li < _liftTags.Count ? _liftTags[li] : "";
+        _p.ExtraLines = _extras;
         if (changed) { _p.LiftCandidates = null; _p.LiftObservations = 0; Store.Clear(); }
         _dlg?.Dismiss();
         _saved();

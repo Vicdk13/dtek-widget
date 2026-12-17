@@ -19,6 +19,8 @@ public sealed class Snapshot
     public List<HourSlots> Days = new();
     /// <summary>Second queue: the entrance / lift feed (no address status of its own).</summary>
     public Snapshot? Entrance;
+    /// <summary>All queues the site lists for the house (a house fed by several cables has several).</summary>
+    public List<string> HouseGroups = new();
     /// <summary>Every queue's slots (for picking the lift queue).</summary>
     public Dictionary<string, List<HourSlots>> All = new();
     public Dictionary<string, string> Names = new();
@@ -118,7 +120,8 @@ public sealed class Fetcher
                 if (key) h = j.data[key];
               }
             } catch (e) { }
-            const reason = h && Array.isArray(h.sub_type_reason) ? h.sub_type_reason.find(x => /^GPV/.test(x)) : null;
+            const houseGroups = h && Array.isArray(h.sub_type_reason) ? h.sub_type_reason.filter(x => /^GPV/.test(x)) : [];
+            const reason = houseGroups.includes(group) ? group : houseGroups[0];
             if (reason) group = reason;
             const f = DisconSchedule.fact, days = {};
             for (const ts of Object.keys(f.data)) if (f.data[ts][group]) days[ts] = f.data[ts][group];
@@ -127,7 +130,7 @@ public sealed class Fetcher
             post({ ok: true, group, groupName: (DisconSchedule.preset.sch_names || {})[group] || group,
                    update: f.update, days, houseKey: key,
                    extra, extraName: (DisconSchedule.preset.sch_names || {})[extra] || extra, extraDays,
-                   all: f.data, names: DisconSchedule.preset.sch_names || {},
+                   all: f.data, names: DisconSchedule.preset.sch_names || {}, houseGroups,
                    outage: h && h.sub_type ? { reason: h.sub_type, start: h.start_date, end: h.end_date } : null });
           } catch (e) { post({ ok: false, error: String(e) }); }
         })();
@@ -282,6 +285,9 @@ public sealed class Fetcher
                     }
                 }
             }
+            if (root.TryGetProperty("houseGroups", out var hg) && hg.ValueKind == JsonValueKind.Array)
+                snap.HouseGroups = hg.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x != "").ToList();
+            if (snap.HouseGroups.Count == 0 && snap.Group != "") snap.HouseGroups.Add(snap.Group);
             if (root.TryGetProperty("names", out var names) && names.ValueKind == JsonValueKind.Object)
                 foreach (var n in names.EnumerateObject()) snap.Names[n.Name] = n.Value.GetString() ?? n.Name;
             if (root.TryGetProperty("extra", out var ex) && !string.IsNullOrEmpty(ex.GetString())

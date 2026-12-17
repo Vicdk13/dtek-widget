@@ -207,7 +207,8 @@ public class MainActivity : Activity
             _days.AddView(w);
         }
         string f = $"оновлено {_snap.FetchedAt:HH:mm}";
-        if (_snap.Entrance != null) f = $"Верхня смуга — квартира, нижня — під'їзд і ліфт ({_snap.Entrance.GroupName.Replace("Черга", "черга")})\n" + f;
+        if (_snap.Lines.Count > 0)
+            f = "Смуги: квартира (" + _snap.GroupName.Replace("Черга", "черга") + "), " + string.Join(", ", _snap.Lines.Select(l => l.Title)) + "\n" + f;
         if (_error != null) f += $"\nне вдалося оновити: {_error}";
         _footer.Text = f;
     }

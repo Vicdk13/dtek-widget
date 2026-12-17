@@ -22,6 +22,9 @@ public sealed class Snapshot
     public DateTime? OutageStart;
     public DateTime? OutageEnd;
     public Snapshot? Entrance;
+    public List<string> HouseGroups = new();
+    /// <summary>Extra lines (other cables of the house, lift, user's queues), set by Line.Attach.</summary>
+    public List<Line> Lines = new();
     public Dictionary<string, List<HourSlots>> All = new();
     public Dictionary<string, string> Names = new();
 
@@ -51,6 +54,9 @@ public sealed class Snapshot
                     list.Add(s);
                 }
             }
+        if (root.TryGetProperty("houseGroups", out var hg) && hg.ValueKind == JsonValueKind.Array)
+            snap.HouseGroups = hg.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x != "").ToList();
+        if (snap.HouseGroups.Count == 0 && snap.Group != "") snap.HouseGroups.Add(snap.Group);
         if (root.TryGetProperty("names", out var names) && names.ValueKind == JsonValueKind.Object)
             foreach (var n in names.EnumerateObject()) snap.Names[n.Name] = n.Value.GetString() ?? n.Name;
         if (root.TryGetProperty("extra", out var ex) && !string.IsNullOrEmpty(ex.GetString())
@@ -204,19 +210,21 @@ public sealed class Status
                 st.Next = "На сьогодні графік не опубліковано";
                 break;
         }
-        if (snap.Entrance is { } ent && ent.Days.Count > 0)
+        var texts = new List<string>();
+        foreach (var ln in snap.Lines)
         {
-            st.LiftState = Schedule.StateAt(ent, now);
-            st.LiftChange = Schedule.NextChange(ent, now, st.LiftState);
-            string when = st.LiftChange.HasValue ? Schedule.At(st.LiftChange.Value, now) : "";
-            st.Lift = st.LiftState switch
+            var ls = Schedule.StateAt(ln.Data, now);
+            var lc = Schedule.NextChange(ln.Data, now, ls);
+            string when = lc.HasValue ? Schedule.At(lc.Value, now) : "";
+            texts.Add(ls switch
             {
-                PowerState.On => "Під'їзд/ліфт: світло є" + (st.LiftChange.HasValue ? $" · вимк. {when}" : ""),
-                PowerState.Off => "Під'їзд/ліфт: немає" + (st.LiftChange.HasValue ? $" · увімк. {when}" : ""),
-                PowerState.Maybe => "Під'їзд/ліфт: можливе вимкнення",
-                _ => "Під'їзд/ліфт: графіка немає"
-            };
+                PowerState.On => $"{ln.Short}: є" + (lc.HasValue ? $" · вимк. {when}" : ""),
+                PowerState.Off => $"{ln.Short}: немає" + (lc.HasValue ? $" · увімк. {when}" : ""),
+                PowerState.Maybe => $"{ln.Short}: можливе вимкнення",
+                _ => $"{ln.Short}: графіка немає"
+            });
         }
+        st.Lift = string.Join("\n", texts);
         return st;
     }
 }
@@ -253,14 +261,15 @@ public static class Scripts
               const key = j && j.data ? Object.keys(j.data).find(k => norm(k) === norm(house)) : null;
               if (key) h = j.data[key];
             } catch (e) { }
-            const reason = h && Array.isArray(h.sub_type_reason) ? h.sub_type_reason.find(x => /^GPV/.test(x)) : null;
+            const houseGroups = h && Array.isArray(h.sub_type_reason) ? h.sub_type_reason.filter(x => /^GPV/.test(x)) : [];
+            const reason = houseGroups.includes(group) ? group : houseGroups[0];
             if (reason) group = reason;
             const f = DisconSchedule.fact, days = {}, names = DisconSchedule.preset.sch_names || {};
             for (const ts of Object.keys(f.data)) if (f.data[ts][group]) days[ts] = f.data[ts][group];
             const extra = {{JsonSerializer.Serialize(extra)}}, extraDays = {};
             if (extra) for (const ts of Object.keys(f.data)) if (f.data[ts][extra]) extraDays[ts] = f.data[ts][extra];
             post({ ok: true, group, groupName: names[group] || group, update: f.update, days,
-                   extra, extraName: names[extra] || extra, extraDays, all: f.data, names,
+                   extra, extraName: names[extra] || extra, extraDays, all: f.data, names, houseGroups,
                    outage: h && h.sub_type ? { reason: h.sub_type, start: h.start_date, end: h.end_date } : null });
           } catch (e) { post({ ok: false, error: String(e) }); }
         })();
@@ -275,4 +284,39 @@ public static class Scripts
           catch (e) { post({ rid: {{rid}}, error: String(e) }); }
         })();
         """;
+}
+
+/// <summary>A queue the user follows besides the flat's own.</summary>
+public sealed class ExtraLine
+{
+    public string Group = "";
+    public string Label = "";
+}
+
+/// <summary>One extra queue shown as its own thin strip: another cable of the house, the lift, etc.</summary>
+public sealed class Line
+{
+    public string Group = "", Label = "", QueueName = "";
+    public Snapshot Data = new();
+    public string Title => Label == "" ? QueueName : $"{Label} ({QueueName})";
+    public string Short => Label == "" ? QueueName : $"{char.ToUpper(Label[0])}{Label[1..]} ({QueueName.Replace("черга ", "")})";
+
+    /// <summary>The house's other cables from the site, the entrance/lift queue, then the user's queues.</summary>
+    public static void Attach(Snapshot snap, string entrance, IEnumerable<ExtraLine> extras)
+    {
+        var list = new List<Line>();
+        var seen = new HashSet<string> { snap.Group };
+        void Add(string group, string label)
+        {
+            if (string.IsNullOrEmpty(group) || !seen.Add(group) || !snap.All.TryGetValue(group, out var days)) return;
+            string name = (snap.Names.TryGetValue(group, out var n) ? n : group.Replace("GPV", "Черга ")).Replace("Черга", "черга");
+            list.Add(new Line { Group = group, Label = label, QueueName = name,
+                Data = new Snapshot { Group = group, GroupName = name, Days = days.OrderBy(d => d.Day).ToList() } });
+        }
+        int cable = 2;
+        foreach (var g in snap.HouseGroups) if (g != snap.Group) Add(g, $"лінія {cable++} будинку");
+        Add(entrance, "під'їзд/ліфт");
+        foreach (var e in extras) Add(e.Group, e.Label.Trim());
+        snap.Lines = list;
+    }
 }

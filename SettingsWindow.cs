@@ -32,6 +32,9 @@ public sealed class SettingsWindow : Window
     private readonly TextBlock _liftInfo = new() { Foreground = Muted, FontSize = 12, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _status = new() { Foreground = Muted, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
 
+    private readonly StackPanel _extraRows = new();
+    private readonly List<(ComboBox Queue, TextBox Label, FrameworkElement Row)> _extra = new();
+    private Dictionary<string, List<string>> _houseGroups = new();
     private string[] _streets = Array.Empty<string>();
     private List<(string House, string Group)> _houses = new();
     private string _street = "";
@@ -98,6 +101,23 @@ public sealed class SettingsWindow : Window
         root.Children.Add(obs);
         root.Children.Add(_liftInfo);
 
+        root.Children.Add(Header("Інші лінії будинку", 20));
+        root.Children.Add(new TextBlock
+        {
+            Text = "Будинок може живитися кількома кабелями з різними чергами (у «Київ Цифровому» це «складна схема " +
+                   "підключення, лінія 1, 2, 3»). Сайт ДТЕК іноді показує лише одну. Додай інші черги, кожна матиме свою смугу і попередження.",
+            Foreground = Muted, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6)
+        });
+        root.Children.Add(_extraRows);
+        var extraButtons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+        var addLine = Button("+ Додати чергу");
+        addLine.Click += (_, _) => AddExtraRow("", "");
+        var addNeighbours = Button("Додати черги сусідніх корпусів");
+        addNeighbours.Click += (_, _) => AddNeighbourLines();
+        extraButtons.Children.Add(addLine);
+        extraButtons.Children.Add(addNeighbours);
+        root.Children.Add(extraButtons);
+
         var bottom = new DockPanel { Margin = new Thickness(0, 22, 0, 0), LastChildFill = true };
         var save = Button("Зберегти");
         save.Background = Accent;
@@ -109,7 +129,8 @@ public sealed class SettingsWindow : Window
         bottom.Children.Add(_status);
         root.Children.Add(bottom);
 
-        Content = root;
+        Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = root };
+        MaxHeight = SystemParameters.WorkArea.Height - 40;
 
         _streetBox.TextChanged += (_, _) => FilterStreets();
         _streetBox.PreviewKeyDown += (_, e) =>
@@ -128,6 +149,45 @@ public sealed class SettingsWindow : Window
         Loaded += async (_, _) => await LoadAsync();
     }
 
+    private void AddExtraRow(string group, string label)
+    {
+        var queue = new ComboBox { Width = 170, Margin = new Thickness(0, 0, 8, 0) };
+        var snap = _snap();
+        var all = snap?.Names.Keys.OrderBy(GroupSortKey).ToList() ?? new List<string>();
+        if (group != "" && !all.Contains(group)) all.Insert(0, group);
+        foreach (var g in all)
+            queue.Items.Add(new ComboBoxItem { Content = GroupName(g), Tag = g, Foreground = Brushes.Black });
+        queue.SelectedIndex = group == "" ? -1 : all.IndexOf(group);
+        var text = new TextBox { Text = label, Width = 150, Margin = new Thickness(0, 0, 8, 0) };
+        Style(text);
+        text.ToolTip = "Підпис, наприклад «лінія 1» або «ліфт»";
+        var remove = Button("✕");
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+        row.Children.Add(queue);
+        row.Children.Add(text);
+        row.Children.Add(remove);
+        var entry = (queue, text, (FrameworkElement)row);
+        remove.Click += (_, _) => { _extraRows.Children.Remove(row); _extra.Remove(entry); };
+        _extra.Add(entry);
+        _extraRows.Children.Add(row);
+    }
+
+    /// <summary>Queues of nearby buildings of the same complex that are not yet followed.</summary>
+    private void AddNeighbourLines()
+    {
+        int i0 = _house.SelectedIndex;
+        if (i0 < 0) { _status.Text = "Спершу обери будинок"; return; }
+        int own = HouseSortKey(_houses[i0].House).Item1;
+        var have = new HashSet<string>(_extra.Select(x => (x.Queue.SelectedItem as ComboBoxItem)?.Tag as string ?? ""));
+        if (_ownGroup != null) have.Add(_ownGroup);
+        if (_liftOn.IsChecked == true && _liftGroup.SelectedItem is ComboBoxItem { Tag: string lg }) have.Add(lg);
+        var found = _houses.Where(h => HouseSortKey(h.House).Item1 == own)
+            .SelectMany(h => _houseGroups.TryGetValue(h.House, out var gs) ? gs : new List<string>())
+            .Distinct().Where(g => !have.Contains(g)).ToList();
+        foreach (var g in found) AddExtraRow(g, "лінія комплексу");
+        _status.Text = found.Count == 0 ? "Нових черг у сусідніх корпусах немає" : $"Додано: {string.Join(", ", found.Select(GroupName))}";
+    }
+
     private async Task LoadAsync()
     {
         _status.Text = "Завантажую список вулиць з сайту ДТЕК…";
@@ -141,6 +201,8 @@ public sealed class SettingsWindow : Window
         }
         catch (Exception ex) { _status.Text = "Не вдалося завантажити: " + ex.Message; }
         FillLiftGroups();
+        if (_extra.Count == 0)
+            foreach (var e in _settings.ExtraLines ?? new()) AddExtraRow(e.Group, e.Label);
     }
 
     private void FilterStreets()
@@ -171,8 +233,10 @@ public sealed class SettingsWindow : Window
         {
             var r = await _fetcher.QueryAsync(
                 $"ajax('getHomeNum', [['street', {JsonSerializer.Serialize(street)}], ['updateFact', DisconSchedule.fact.update || '']])" +
-                ".then(j => Object.entries(j.data || {}).map(([k, v]) => [k, ((v.sub_type_reason || []).find(x => /^GPV/.test(x))) || '']))");
-            _houses = r.EnumerateArray().Select(a => (a[0].GetString() ?? "", a[1].GetString() ?? ""))
+                ".then(j => Object.entries(j.data || {}).map(([k, v]) => [k, (v.sub_type_reason || []).filter(x => /^GPV/.test(x)).join(',')]))");
+            var raw = r.EnumerateArray().Select(a => (a[0].GetString() ?? "", (a[1].GetString() ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).ToList())).ToList();
+            _houseGroups = raw.GroupBy(x => x.Item1).ToDictionary(g => g.Key, g => g.First().Item2);
+            _houses = raw.Select(x => (x.Item1, x.Item2.FirstOrDefault() ?? ""))
                        .OrderBy(h => HouseSortKey(h.Item1)).ToList();
             _house.ItemsSource = _houses.Select(h => h.House).ToList();
             _house.IsEnabled = true;
@@ -222,7 +286,9 @@ public sealed class SettingsWindow : Window
         // Neighbours = houses with a nearby number (a street can be kilometres long).
         int ownNum = _house.SelectedIndex >= 0 ? HouseSortKey(_houses[_house.SelectedIndex].House).Item1 : -1;
         int Dist(string h) => ownNum < 0 ? 0 : Math.Abs(HouseSortKey(h).Item1 - ownNum);
-        var neighbours = _houses.Where(h => h.Group != "" && h.Group != _ownGroup && (ownNum < 0 || Dist(h.House) <= 12))
+        var neighbours = _houses.Where(h => ownNum < 0 || Dist(h.House) <= 12)
+            .SelectMany(h => (_houseGroups.TryGetValue(h.House, out var gs) ? gs : new List<string> { h.Group }).Select(g => (h.House, Group: g)))
+            .Where(h => h.Group != "" && h.Group != _ownGroup)
             .GroupBy(h => h.Group)
             .OrderByDescending(g => g.Count()).ThenBy(g => g.Min(x => Dist(x.House)))
             .ToList();
@@ -308,6 +374,10 @@ public sealed class SettingsWindow : Window
         _settings.Street = _street;
         _settings.House = h.House;
         if (!string.IsNullOrEmpty(h.Group)) _settings.Group = h.Group;
+        _settings.ExtraLines = _extra
+            .Where(x => x.Queue.SelectedItem is ComboBoxItem { Tag: string })
+            .Select(x => new ExtraLine { Group = (string)((ComboBoxItem)x.Queue.SelectedItem).Tag, Label = x.Label.Text.Trim() })
+            .GroupBy(x => x.Group).Select(g => g.First()).ToList();
         _settings.EntranceGroup = _liftOn.IsChecked == true && _liftGroup.SelectedItem is ComboBoxItem { Tag: string g } ? g : "";
         if (addressChanged) { _settings.LiftCandidates = null; _settings.LiftObservations = 0; }
         _settings.Save();
