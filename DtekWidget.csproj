@@ -9,7 +9,7 @@
     <AssemblyName>DtekWidget</AssemblyName>
     <RootNamespace>DtekWidget</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>1.3.0</Version>
+    <Version>1.3.1</Version>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>

@@ -17,6 +17,8 @@ public sealed class Settings
     public int LiftObservations { get; set; }
     /// <summary>More queues to follow, each with the user's label (e.g. from the Kyiv Digital app).</summary>
     public List<ExtraLine> ExtraLines { get; set; } = new();
+    /// <summary>Every queue the site has ever named for this house (it switches between cables).</summary>
+    public List<string> HouseGroupsSeen { get; set; } = new();
     public int RefreshMinutes { get; set; } = 10;
     /// <summary>Where to take the weather for the history (Kyiv by default).</summary>
     public double Latitude { get; set; } = 50.45;

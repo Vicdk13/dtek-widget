@@ -33,6 +33,7 @@ public sealed class HistoryWindow : Window
         public string DateText => Date.ToString("ddd dd.MM", new CultureInfo("uk-UA"));
         public Dictionary<string, double> OffHours { get; } = new();
         public int Changes { get; set; }
+        public string Emergency { get; set; } = "";
         public double? TMin { get; set; }
         public double? TAvg { get; set; }
         public double? TMax { get; set; }
@@ -121,6 +122,7 @@ public sealed class HistoryWindow : Window
         _status.Text = "Завантажую…";
         var days = History.LoadAll();
         var alerts = History.LoadAlerts();
+        var emergencies = History.LoadEmergencies();
         Dictionary<DateTime, (double T, double Wind, double Precip)> weather = new();
         int span = days.Count == 0 ? 7 : Math.Max(1, (int)(DateTime.Today - days.Min(d => d.Date)).TotalDays + 1);
         try { weather = await History.WeatherAsync(_settings.Latitude, _settings.Longitude, Math.Min(92, span)); }
@@ -128,18 +130,23 @@ public sealed class HistoryWindow : Window
 
         // Column per line, in order of first appearance (flat first).
         _lineOrder = days.SelectMany(d => d.Lines.Select(kv => (kv.Key, kv.Value.Label)))
-            .OrderBy(x => x.Label == "квартира" ? 0 : 1).Select(x => x.Key).Distinct().ToList();
+            .OrderBy(x => x.Label is "квартира" or "за адресою" ? 0 : 1).Select(x => x.Key).Distinct().ToList();
         var labels = days.SelectMany(d => d.Lines).GroupBy(kv => kv.Key)
             .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.Value.Changes.LastOrDefault()?.SeenAt).First().Value);
 
         var allDates = days.Select(d => d.Date)
-            .Concat(alerts.Select(a => a.Start.Date)).Where(d => d <= DateTime.Today.AddDays(1)).Distinct().OrderByDescending(d => d);
+            .Concat(alerts.Select(a => a.Start.Date)).Concat(emergencies.Keys).Where(d => d <= DateTime.Today.AddDays(1)).Distinct().OrderByDescending(d => d);
         _rows = new List<Row>();
         foreach (var date in allDates)
         {
             var row = new Row { Date = date };
             var sb = new StringBuilder();
             sb.AppendLine(date.ToString("dddd, dd MMMM yyyy", new CultureInfo("uk-UA")));
+            if (emergencies.TryGetValue(date, out var since))
+            {
+                row.Emergency = "так";
+                sb.AppendLine($"Екстрені відключення (графіки не діяли), помічено о {since}. Години без світла нижче — за графіком, фактично могло бути інакше.");
+            }
             var day = days.FirstOrDefault(d => d.Date == date);
             if (day != null)
                 foreach (var (group, ld) in day.Lines)
@@ -186,6 +193,7 @@ public sealed class HistoryWindow : Window
             _grid.Columns.Add(Col($"{ld.Label}\n{ld.Queue}, год", $"OffHours[{Key(g)}]", "0.#"));
         }
         _grid.Columns.Add(Col("Змін\nграфіка", "Changes"));
+        _grid.Columns.Add(Col("Екстрені", "Emergency"));
         _grid.Columns.Add(Col("t° мін", "TMin", "0.#"));
         _grid.Columns.Add(Col("t° сер", "TAvg", "0.#"));
         _grid.Columns.Add(Col("t° макс", "TMax", "0.#"));
@@ -223,7 +231,7 @@ public sealed class HistoryWindow : Window
         var sb = new StringBuilder();
         var head = new List<string> { "Дата" };
         head.AddRange(_lineOrder.Select(g => $"Без світла {g.Replace("GPV", "")}, год"));
-        head.AddRange(new[] { "Змін графіка", "t мін", "t сер", "t макс", "Вітер макс км/год", "Опади мм",
+        head.AddRange(new[] { "Змін графіка", "Екстрені", "t мін", "t сер", "t макс", "Вітер макс км/год", "Опади мм",
                               "Тривог у Києві", "Тривоги Київ год", "Областей з тривогою", "Тривоги Україна обл-год" });
         sb.AppendLine(string.Join(";", head));
         string N(double? v) => v?.ToString("0.#", new CultureInfo("uk-UA")) ?? "";
@@ -231,7 +239,7 @@ public sealed class HistoryWindow : Window
         {
             var cells = new List<string> { r.Date.ToString("yyyy-MM-dd") };
             cells.AddRange(_lineOrder.Select(g => r.OffHours.TryGetValue(Key(g), out var h) ? N(h) : ""));
-            cells.AddRange(new[] { r.Changes.ToString(), N(r.TMin), N(r.TAvg), N(r.TMax), N(r.WindMax), N(r.Precip),
+            cells.AddRange(new[] { r.Changes.ToString(), r.Emergency, N(r.TMin), N(r.TAvg), N(r.TMax), N(r.WindMax), N(r.Precip),
                                    r.KyivAlerts.ToString(), N(r.KyivAlertHours), r.RegionsAlerted.ToString(), N(r.UkraineAlertHours) });
             sb.AppendLine(string.Join(";", cells));
         }

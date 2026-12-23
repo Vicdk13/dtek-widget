@@ -269,7 +269,8 @@ public sealed class Widget : Window
             return;
         }
 
-        _group.Text = _snap.GroupName.Replace("Черга", "черга");
+        var own = (_settings.ExtraLines ?? new()).FirstOrDefault(e => e.Group == _snap.Group);
+        _group.Text = (own != null && own.Label != "" ? own.Label + " · " : "") + _snap.GroupName.Replace("Черга", "черга");
 
         var sched = StateAt(now);
         bool siteOff = SiteOutageNow(now);
@@ -311,11 +312,24 @@ public sealed class Widget : Window
                 break;
         }
 
+        // Ukrenergo's emergency outages: the hourly schedules do not apply, so do not promise times from them.
+        bool emergency = _snap.Emergency;
+        if (emergency)
+        {
+            _status.Text = "Екстрені відключення";
+            _dot.Fill = siteOff ? Off : Maybe;
+            _next.Text = "Графіки зараз не діють (наказ Укренерго)." +
+                (siteOff ? $"\nЗа даними ДТЕК світла немає" + (_snap.OutageEnd.HasValue ? $", орієнтовно до {ShortWhen(_snap.OutageEnd.Value, now)}" : "") : "");
+            b1 = "Екстрені відкл."; b2 = siteOff ? "світла немає" : "графік не діє";
+            change = null;
+            _notifier.Emergency(_snap.Notice);
+        }
+
         string tomorrow = Schedule.DaySignature(_snap, now.Date.AddDays(1)) == null
             ? "графік ще не опубліковано" : Schedule.OffWindows(_snap, now.Date.AddDays(1));
         Badge?.Update(_dot.Fill, b1, b2,
             $"{_status.Text}. {_next.Text}\nСьогодні: {Schedule.OffWindows(_snap, now.Date)}\nЗавтра: {tomorrow}");
-        _notifier.Tick(_snap, now, state, change, siteOff);
+        if (!emergency) _notifier.Tick(_snap, now, state, change, siteOff);
 
         // Other cables of the house, the entrance / lift and the user's own queues.
         _lines = Line.Build(_snap, _settings);
@@ -333,8 +347,9 @@ public sealed class Widget : Window
                 State.Maybe => $"{name}: можливе вимкнення",
                 _ => $"{name}: графіка немає"
             });
-            _notifier.TickLine(ln, now, ls, lc);
+            if (!emergency) _notifier.TickLine(ln, now, ls, lc);
         }
+        if (emergency && lineTexts.Count > 0) lineTexts.Insert(0, "За графіком (зараз не діє):");
         _lift.Text = string.Join("\n", lineTexts);
         _lift.Visibility = lineTexts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (lineTexts.Count > 0) Badge?.Update(_dot.Fill, b1, b2,
@@ -347,7 +362,7 @@ public sealed class Widget : Window
         string upd = $"оновлено {_snap.FetchedAt:HH:mm}";
         if (!string.IsNullOrEmpty(_snap.SiteUpdate)) upd += $"  ·  графік від {ShortSiteTime(_snap.SiteUpdate)}";
         if (_lines.Count > 0)
-            upd = "смуги: квартира (" + _snap.GroupName.Replace("Черга", "черга") + "), " +
+            upd = (emergency ? "графіки нижче зараз не діють · " : "") + "смуги: за адресою (" + _snap.GroupName.Replace("Черга", "черга") + "), " +
                   string.Join(", ", _lines.Select(l => l.Title)) + "\n" + upd;
         if (_error != null) upd += $"\nне вдалося оновити: {_error}";
         else if ((now - _snap.FetchedAt).TotalMinutes > Math.Max(30, _settings.RefreshMinutes * 3)) upd += "\nдані можуть бути застарілі";

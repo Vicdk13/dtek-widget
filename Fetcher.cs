@@ -21,6 +21,10 @@ public sealed class Snapshot
     public Snapshot? Entrance;
     /// <summary>All queues the site lists for the house (a house fed by several cables has several).</summary>
     public List<string> HouseGroups = new();
+    /// <summary>The site's banner ("За наказом НЕК Укренерго введені екстрені відключення… Графіки не діють").</summary>
+    public string Notice = "";
+    /// <summary>Emergency outages ordered by Ukrenergo: the hourly schedules do not apply.</summary>
+    public bool Emergency => Notice.Contains("екстрен", StringComparison.OrdinalIgnoreCase);
     /// <summary>Every queue's slots (for picking the lift queue).</summary>
     public Dictionary<string, List<HourSlots>> All = new();
     public Dictionary<string, string> Names = new();
@@ -131,6 +135,7 @@ public sealed class Fetcher
                    update: f.update, days, houseKey: key,
                    extra, extraName: (DisconSchedule.preset.sch_names || {})[extra] || extra, extraDays,
                    all: f.data, names: DisconSchedule.preset.sch_names || {}, houseGroups,
+                   notice: (document.querySelector('.m-attention__container')?.innerText || '').replace(/\s+/g, ' ').trim(),
                    outage: h && h.sub_type ? { reason: h.sub_type, start: h.start_date, end: h.end_date } : null });
           } catch (e) { post({ ok: false, error: String(e) }); }
         })();
@@ -229,11 +234,12 @@ public sealed class Fetcher
                 return;
             }
             try { System.IO.Directory.CreateDirectory(Settings.DataDir); System.IO.File.WriteAllText(CachePath, json); } catch { }
-            if (snap.Group != _settings.Group && snap.Group.StartsWith("GPV"))
-            {
-                _settings.Group = snap.Group;
-                _settings.Save();
-            }
+            bool save = false;
+            if (snap.Group != _settings.Group && snap.Group.StartsWith("GPV")) { _settings.Group = snap.Group; save = true; }
+            // The site sometimes switches the house between its cables; remember every queue it has named.
+            foreach (var g in snap.HouseGroups)
+                if (!_settings.HouseGroupsSeen.Contains(g)) { _settings.HouseGroupsSeen.Add(g); save = true; }
+            if (save) _settings.Save();
             Updated?.Invoke(snap);
         }
         catch (Exception ex)
@@ -288,6 +294,7 @@ public sealed class Fetcher
             if (root.TryGetProperty("houseGroups", out var hg) && hg.ValueKind == JsonValueKind.Array)
                 snap.HouseGroups = hg.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x != "").ToList();
             if (snap.HouseGroups.Count == 0 && snap.Group != "") snap.HouseGroups.Add(snap.Group);
+            if (root.TryGetProperty("notice", out var nt)) snap.Notice = nt.GetString() ?? "";
             if (root.TryGetProperty("names", out var names) && names.ValueKind == JsonValueKind.Object)
                 foreach (var n in names.EnumerateObject()) snap.Names[n.Name] = n.Value.GetString() ?? n.Name;
             if (root.TryGetProperty("extra", out var ex) && !string.IsNullOrEmpty(ex.GetString())

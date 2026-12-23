@@ -41,7 +41,7 @@ public static class History
     public sealed class Day
     {
         public DateTime Date { get; set; }
-        /// <summary>Key = queue (GPV43.1). The flat's own queue has Label "квартира".</summary>
+        /// <summary>Key = queue (GPV43.1). The queue the site names for the address has Label "за адресою".</summary>
         public Dictionary<string, LineDay> Lines { get; set; } = new();
     }
 
@@ -53,7 +53,7 @@ public static class History
             Directory.CreateDirectory(DaysDir);
             var all = new List<(string Group, string Label, string Queue, List<HourSlots> Days)>
             {
-                (snap.Group, "квартира", snap.GroupName.Replace("Черга", "черга"), snap.Days)
+                (snap.Group, "за адресою", snap.GroupName.Replace("Черга", "черга"), snap.Days)
             };
             all.AddRange(lines.Select(l => (l.Group, l.Label, l.QueueName, l.Data.Days)));
             foreach (var date in snap.Days.Select(d => d.Day).Distinct())
@@ -80,6 +80,9 @@ public static class History
                 }
                 if (dirty) File.WriteAllText(DayPath(date), JsonSerializer.Serialize(day, Json));
             }
+            if (snap.Emergency)
+                AppendOnce(Path.Combine(Dir, "emergency.csv"), "date;first_seen;notice",
+                    $"{DateTime.Today:yyyy-MM-dd};{DateTime.Now:HH:mm};{Csv(snap.Notice)}", $"{DateTime.Today:yyyy-MM-dd};");
             if (snap.OutageReason != null && snap.OutageStart != null)
                 AppendOnce(Path.Combine(Dir, "events.csv"), "start;end;reason",
                     $"{snap.OutageStart:yyyy-MM-dd HH:mm};{snap.OutageEnd:yyyy-MM-dd HH:mm};{Csv(snap.OutageReason)}",
@@ -111,6 +114,17 @@ public static class History
             for (int half = 0; half < 2; half++)
                 if (Schedule.SlotState(hours[i] ?? "", half == 1) == PowerState.Off) h += 0.5;
         return h;
+    }
+
+    /// <summary>Days with Ukrenergo's emergency outages and the time the widget first saw them.</summary>
+    public static Dictionary<DateTime, string> LoadEmergencies()
+    {
+        var res = new Dictionary<DateTime, string>();
+        var p = Path.Combine(Dir, "emergency.csv");
+        if (!File.Exists(p)) return res;
+        foreach (var a in File.ReadLines(p).Skip(1).Select(l => l.Split(";")))
+            if (a.Length >= 2 && DateTime.TryParse(a[0], out var d)) res[d.Date] = a[1];
+        return res;
     }
 
     // ---------- alerts ----------

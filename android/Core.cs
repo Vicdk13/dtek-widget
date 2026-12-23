@@ -23,6 +23,9 @@ public sealed class Snapshot
     public DateTime? OutageEnd;
     public Snapshot? Entrance;
     public List<string> HouseGroups = new();
+    public string Notice = "";
+    /// <summary>Ukrenergo's emergency outages: the hourly schedules do not apply.</summary>
+    public bool Emergency => Notice.Contains("екстрен", StringComparison.OrdinalIgnoreCase);
     /// <summary>Extra lines (other cables of the house, lift, user's queues), set by Line.Attach.</summary>
     public List<Line> Lines = new();
     public Dictionary<string, List<HourSlots>> All = new();
@@ -57,6 +60,7 @@ public sealed class Snapshot
         if (root.TryGetProperty("houseGroups", out var hg) && hg.ValueKind == JsonValueKind.Array)
             snap.HouseGroups = hg.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x != "").ToList();
         if (snap.HouseGroups.Count == 0 && snap.Group != "") snap.HouseGroups.Add(snap.Group);
+        if (root.TryGetProperty("notice", out var nt)) snap.Notice = nt.GetString() ?? "";
         if (root.TryGetProperty("names", out var names) && names.ValueKind == JsonValueKind.Object)
             foreach (var n in names.EnumerateObject()) snap.Names[n.Name] = n.Value.GetString() ?? n.Name;
         if (root.TryGetProperty("extra", out var ex) && !string.IsNullOrEmpty(ex.GetString())
@@ -210,7 +214,16 @@ public sealed class Status
                 st.Next = "На сьогодні графік не опубліковано";
                 break;
         }
+        if (snap.Emergency)
+        {
+            st.Title = "Екстрені відключення";
+            st.State = st.SiteOff ? PowerState.Off : PowerState.Maybe;
+            st.Next = "Графіки зараз не діють (наказ Укренерго)." + (st.SiteOff
+                ? "\nЗа даними ДТЕК світла немає" + (snap.OutageEnd.HasValue ? $", орієнтовно до {snap.OutageEnd:HH:mm}" : "") : "");
+            st.Change = null;
+        }
         var texts = new List<string>();
+        if (snap.Emergency && snap.Lines.Count > 0) texts.Add("За графіком (зараз не діє):");
         foreach (var ln in snap.Lines)
         {
             var ls = Schedule.StateAt(ln.Data, now);
@@ -270,6 +283,7 @@ public static class Scripts
             if (extra) for (const ts of Object.keys(f.data)) if (f.data[ts][extra]) extraDays[ts] = f.data[ts][extra];
             post({ ok: true, group, groupName: names[group] || group, update: f.update, days,
                    extra, extraName: names[extra] || extra, extraDays, all: f.data, names, houseGroups,
+                   notice: (document.querySelector('.m-attention__container')?.innerText || '').replace(/\s+/g, ' ').trim(),
                    outage: h && h.sub_type ? { reason: h.sub_type, start: h.start_date, end: h.end_date } : null });
           } catch (e) { post({ ok: false, error: String(e) }); }
         })();
@@ -302,7 +316,7 @@ public sealed class Line
     public string Short => Label == "" ? QueueName : $"{char.ToUpper(Label[0])}{Label[1..]} ({QueueName.Replace("черга ", "")})";
 
     /// <summary>The house's other cables from the site, the entrance/lift queue, then the user's queues.</summary>
-    public static void Attach(Snapshot snap, string entrance, IEnumerable<ExtraLine> extras)
+    public static void Attach(Snapshot snap, string entrance, IEnumerable<ExtraLine> extras, IEnumerable<string>? seenGroups = null)
     {
         var list = new List<Line>();
         var seen = new HashSet<string> { snap.Group };
@@ -314,9 +328,11 @@ public sealed class Line
                 Data = new Snapshot { Group = group, GroupName = name, Days = days.OrderBy(d => d.Day).ToList() } });
         }
         int cable = 2;
-        foreach (var g in snap.HouseGroups) if (g != snap.Group) Add(g, $"лінія {cable++} будинку");
+        var ex = extras.ToList();
+        foreach (var g in snap.HouseGroups.Concat(seenGroups ?? Array.Empty<string>()).Distinct())
+            if (g != snap.Group && g != entrance && !ex.Any(e => e.Group == g)) Add(g, $"лінія {cable++} будинку");
         Add(entrance, "під'їзд/ліфт");
-        foreach (var e in extras) Add(e.Group, e.Label.Trim());
+        foreach (var e in ex) Add(e.Group, e.Label.Trim());
         snap.Lines = list;
     }
 }

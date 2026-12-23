@@ -41,6 +41,8 @@ public static class Refresher
             var prev = Store.LoadLast();
             Store.SaveLast(json);
             if (snap.Group.StartsWith("GPV") && snap.Group != prefs.Group) prefs.Group = snap.Group;
+            var seen = prefs.HouseGroupsSeen;
+            if (snap.HouseGroups.Any(g => !seen.Contains(g))) { prefs.HouseGroupsSeen = seen.Concat(snap.HouseGroups).ToList(); prefs.Attach(snap); }
             Apply(ctx, prev, snap);
             return snap;
         }
@@ -64,12 +66,16 @@ public static class Refresher
             }
         }
 
+        if (snap.Emergency)
+            Notify(ctx, $"emergency@{now:yyyyMMdd}", "Екстрені відключення світла",
+                "За наказом НЕК Укренерго введено екстрені відключення. Графіки зараз не діють.");
         var st = Status.Compute(snap, now);
         if (st.SiteOff && snap.OutageReason is { } r && !r.Contains("Стабілізаційне"))
             Notify(ctx, $"site@{snap.OutageStart:yyyyMMddHHmm}@{r}", "Відключення за вашою адресою",
                 r + (snap.OutageEnd.HasValue ? $"\nОрієнтовно до {snap.OutageEnd:HH:mm dd.MM}" : ""));
 
-        ScheduleWarnings(ctx, snap, now);
+        if (snap.Emergency) ScheduleWarnings(ctx, new Snapshot(), now); // drop schedule warnings
+        else ScheduleWarnings(ctx, snap, now);
         StatusWidget.UpdateAll(ctx, snap);
     }
 

@@ -208,7 +208,7 @@ public class MainActivity : Activity
         }
         string f = $"оновлено {_snap.FetchedAt:HH:mm}";
         if (_snap.Lines.Count > 0)
-            f = "Смуги: квартира (" + _snap.GroupName.Replace("Черга", "черга") + "), " + string.Join(", ", _snap.Lines.Select(l => l.Title)) + "\n" + f;
+            f = (_snap.Emergency ? "Графіки зараз не діють · " : "") + "Смуги: за адресою (" + _snap.GroupName.Replace("Черга", "черга") + "), " + string.Join(", ", _snap.Lines.Select(l => l.Title)) + "\n" + f;
         if (_error != null) f += $"\nне вдалося оновити: {_error}";
         _footer.Text = f;
     }

@@ -55,6 +55,11 @@ public sealed class Notifier
             $"Через {(int)Math.Ceiling(mins)} хв вимкнеться {what}",
             $"{char.ToUpper(line.Title[0])}{line.Title[1..]}: без світла з {off:HH:mm}{until}");
     }
+    /// <summary>Once a day: Ukrenergo ordered emergency outages, schedules do not apply.</summary>
+    public void Emergency(string notice) =>
+        Send($"emergency@{DateTime.Today:yyyyMMdd}", "Екстрені відключення світла",
+            "За наказом НЕК Укренерго введено екстрені відключення. Графіки зараз не діють.");
+
     /// <summary>Compares a fresh answer with the previous one.</summary>
     public void OnNewData(Snapshot? prev, Snapshot next)
     {

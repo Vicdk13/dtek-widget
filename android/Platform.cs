@@ -31,7 +31,13 @@ public sealed class Prefs
     }
 
     /// <summary>Adds the extra lines this user follows to a snapshot.</summary>
-    public Snapshot Attach(Snapshot s) { Line.Attach(s, Entrance, ExtraLines); return s; }
+    public List<string> HouseGroupsSeen
+    {
+        get => (_p.GetString("houseSeen", "") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).ToList();
+        set => Put("houseSeen", string.Join(",", value.Distinct()));
+    }
+
+    public Snapshot Attach(Snapshot s) { Line.Attach(s, Entrance, ExtraLines, HouseGroupsSeen); return s; }
 
     private void Put(string k, string v) => _p.Edit()!.PutString(k, v)!.Apply();
 }

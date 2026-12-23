@@ -38,7 +38,9 @@ public sealed class Line
             });
         }
         int cable = 2;
-        foreach (var g in snap.HouseGroups) if (g != snap.Group) Add(g, $"лінія {cable++} будинку");
+        foreach (var g in snap.HouseGroups.Concat(s.HouseGroupsSeen).Distinct())
+            if (g != snap.Group && !(s.ExtraLines ?? new()).Any(e => e.Group == g) && g != s.EntranceGroup)
+                Add(g, $"лінія {cable++} будинку");
         Add(s.EntranceGroup ?? "", "під'їзд/ліфт");
         foreach (var e in s.ExtraLines ?? new()) Add(e.Group, e.Label.Trim());
         return list;
